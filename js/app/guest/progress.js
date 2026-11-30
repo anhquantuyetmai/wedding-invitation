@@ -80,6 +80,16 @@ export const progress = (() => {
         bar = document.getElementById('progress-bar');
         info.classList.remove('d-none');
         cancelProgress = new Promise((res) => document.addEventListener('undangan.progress.invalid', res));
+
+        // Lưới an toàn: sau 15 giây vẫn còn mục chưa xong (mạng chậm, trình duyệt lạ...) thì vẫn mở thiệp.
+        window.setTimeout(() => {
+            if (valid && loaded < total) {
+                console.warn(`Hết thời gian chờ tải (${loaded}/${total}), mở thiệp luôn.`);
+                valid = false;
+                bar.style.width = '100%';
+                document.dispatchEvent(new Event('undangan.progress.done'));
+            }
+        }, 15000);
     };
 
     return {

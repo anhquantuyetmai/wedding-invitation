@@ -157,6 +157,9 @@ export const request = (method, path) => {
     let reqNoBody = false;
     let reqForceCache = false;
 
+    // true → lỗi chỉ ghi ra console, không bật hộp thoại alert (dùng cho yêu cầu chạy ngầm).
+    let reqSilent = false;
+
     /**
      * @type {string|null}
      */
@@ -360,7 +363,11 @@ export const request = (method, path) => {
                     err = new Error('🟥 Lỗi mạng hoặc vượt giới hạn yêu cầu');
                 }
 
-                alert(err.message ?? String(err));
+                if (reqSilent) {
+                    console.warn(err.message ?? String(err));
+                } else {
+                    alert(err.message ?? String(err));
+                }
                 throw err;
             });
         },
@@ -370,6 +377,14 @@ export const request = (method, path) => {
          */
         withCache(ttl = 1000 * 60 * 60 * 6) {
             reqTtl = ttl;
+
+            return this;
+        },
+        /**
+         * @returns {ReturnType<typeof request>}
+         */
+        withSilent() {
+            reqSilent = true;
 
             return this;
         },

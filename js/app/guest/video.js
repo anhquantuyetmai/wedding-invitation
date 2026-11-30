@@ -27,6 +27,17 @@ export const video = (() => {
             return Promise.resolve();
         }
 
+        // Video không được giữ màn hình chờ quá 5 giây (mạng chậm / Safari iPhone không tải trước video):
+        // hết 5 giây thì tính là xong, video vẫn tiếp tục tải ở nền.
+        let reported = false;
+        const done = (skip = false) => {
+            if (!reported) {
+                reported = true;
+                progress.complete('video', skip);
+            }
+        };
+        window.setTimeout(() => done(true), 5000);
+
         const vid = document.createElement('video');
         vid.className = wrap.getAttribute('data-vid-class');
         vid.loop = true;
@@ -35,6 +46,16 @@ export const video = (() => {
         vid.autoplay = false;
         vid.playsInline = true;
         vid.preload = 'metadata';
+
+        /**
+         * Chờ video đọc xong thông tin, nhưng tối đa 5 giây: Safari iPhone (tiết kiệm pin/dữ liệu)
+         * có thể không bao giờ phát sự kiện này trước khi người xem chạm vào video → thiệp bị treo.
+         * @returns {Promise<void>}
+         */
+        const metadataLoaded = () => new Promise((r) => {
+            vid.addEventListener('loadedmetadata', () => r(), { once: true });
+            window.setTimeout(r, 5000);
+        });
 
         const observer = new IntersectionObserver((es) => es.forEach((e) => e.isIntersecting ? vid.play() : vid.pause()));
 
@@ -72,8 +93,8 @@ export const video = (() => {
                     throw new Error('failed to fetch video');
                 }
 
-                vid.addEventListener('error', () => progress.invalid('video'));
-                const loaded = new Promise((r) => vid.addEventListener('loadedmetadata', r, { once: true }));
+                vid.addEventListener('error', () => done(true));
+                const loaded = metadataLoaded();
 
                 vid.src = util.escapeHtml(src);
                 wrap.appendChild(vid);
@@ -82,7 +103,7 @@ export const video = (() => {
             }).then(() => {
                 vid.pause();
                 vid.currentTime = 0;
-                progress.complete('video');
+                done();
 
                 const height = vid.getBoundingClientRect().width * (vid.videoHeight / vid.videoWidth);
                 vid.style.height = `${height}px`;
@@ -95,7 +116,7 @@ export const video = (() => {
                     inf.innerText = result;
                 }).default();
             }).then((res) => res.clone().blob().then((b) => {
-                const loaded = new Promise((r) => vid.addEventListener('loadedmetadata', r, { once: true }));
+                const loaded = metadataLoaded();
                 prepareVideo(b);
                 vid.load();
                 return loaded.then(() => res);
@@ -112,10 +133,10 @@ export const video = (() => {
             }
 
             return res.blob().then((b) => {
-                const loaded = new Promise((r) => vid.addEventListener('loadedmetadata', r, { once: true }));
+                const loaded = metadataLoaded();
                 prepareVideo(b);
                 wrap.appendChild(vid);
-                return loaded.then(() => progress.complete('video'));
+                return loaded.then(() => done());
             });
         }).then(() => {
             observer.observe(vid);

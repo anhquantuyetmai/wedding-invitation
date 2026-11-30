@@ -42,6 +42,12 @@ export const image = (() => {
         img.remove();
 
         progress.complete('image');
+    }).catch((err) => {
+        // Ảnh lỗi không được làm treo thiệp: hiện ảnh gốc và tính là đã xong.
+        console.error(err);
+        el.src = el.getAttribute('data-src') ?? el.src;
+        el.classList.remove('opacity-0');
+        progress.complete('image', true);
     });
 
     /**
