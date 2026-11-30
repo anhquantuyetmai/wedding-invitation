@@ -393,11 +393,21 @@ export const guest = (() => {
             img.download(e.currentTarget.getAttribute('data-src'));
         });
 
+        // Video (vài MB) chỉ tải sau khi màn hình "Mở thiệp" đã hiện, để không tranh băng thông với ảnh bìa.
+        let videoStarted = false;
+        const startVideo = () => {
+            if (!videoStarted) {
+                videoStarted = true;
+                vid.load();
+            }
+        };
+        document.addEventListener('undangan.progress.done', startVideo);
+        document.addEventListener('undangan.progress.invalid', startVideo);
+
         if (!useCommentApi) {
             document.getElementById('comment')?.remove();
             document.querySelector('a.nav-link[href="#comment"]')?.closest('li.nav-item')?.remove();
 
-            vid.load();
             img.load();
             aud.load();
             lib.load({ confetti: document.body.getAttribute('data-confetti') === 'true' });
@@ -407,7 +417,6 @@ export const guest = (() => {
             // Không chờ backend: backend miễn phí (Render) có thể "ngủ" tới ~60 giây,
             // nên ảnh/video/nhạc tải ngay để thiệp mở được; lời chúc tải sau ở nền.
             img.load();
-            vid.load();
             aud.load();
             lib.load({ confetti: document.body.getAttribute('data-confetti') === 'true' });
 

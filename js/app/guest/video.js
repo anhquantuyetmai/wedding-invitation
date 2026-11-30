@@ -1,4 +1,3 @@
-import { progress } from './progress.js';
 import { util } from '../../common/util.js';
 import { cache } from '../../connection/cache.js';
 import { HTTP_GET, request, HTTP_STATUS_OK, HTTP_STATUS_PARTIAL_CONTENT } from '../../connection/request.js';
@@ -17,26 +16,16 @@ export const video = (() => {
         const wrap = document.getElementById('video-love-stroy');
         if (!wrap || !wrap.hasAttribute('data-src')) {
             wrap?.remove();
-            progress.complete('video', true);
             return Promise.resolve();
         }
 
         const src = wrap.getAttribute('data-src');
         if (!src) {
-            progress.complete('video', true);
             return Promise.resolve();
         }
 
-        // Video không được giữ màn hình chờ quá 5 giây (mạng chậm / Safari iPhone không tải trước video):
-        // hết 5 giây thì tính là xong, video vẫn tiếp tục tải ở nền.
-        let reported = false;
-        const done = (skip = false) => {
-            if (!reported) {
-                reported = true;
-                progress.complete('video', skip);
-            }
-        };
-        window.setTimeout(() => done(true), 5000);
+        // Video không nằm trong màn hình chờ: nó được tải ngầm sau khi thiệp đã mở (xem guest.js).
+        const done = () => {};
 
         const vid = document.createElement('video');
         vid.className = wrap.getAttribute('data-vid-class');
@@ -93,7 +82,7 @@ export const video = (() => {
                     throw new Error('failed to fetch video');
                 }
 
-                vid.addEventListener('error', () => done(true));
+                vid.addEventListener('error', () => done());
                 const loaded = metadataLoaded();
 
                 vid.src = util.escapeHtml(src);
@@ -150,7 +139,6 @@ export const video = (() => {
      * @returns {object}
      */
     const init = () => {
-        progress.add();
         c = cache('video').withForceCache();
 
         return {

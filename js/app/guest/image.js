@@ -19,6 +19,24 @@ export const image = (() => {
     const urlCache = [];
 
     /**
+     * Ảnh cần có trước khi hiện màn hình "Mở thiệp". Các ảnh khác tải ngầm, không bắt khách chờ.
+     * @param {HTMLImageElement} el
+     * @returns {boolean}
+     */
+    const isCritical = (el) => el.hasAttribute('fetchpriority') || el.closest('#welcome') !== null;
+
+    /**
+     * @param {HTMLImageElement} el
+     * @param {boolean} [skip=false]
+     * @returns {void}
+     */
+    const done = (el, skip = false) => {
+        if (isCritical(el)) {
+            progress.complete('image', skip);
+        }
+    };
+
+    /**
      * @param {string} src 
      * @returns {Promise<HTMLImageElement>}
      */
@@ -41,13 +59,13 @@ export const image = (() => {
         el.src = img.src;
         img.remove();
 
-        progress.complete('image');
+        done(el);
     }).catch((err) => {
         // Ảnh lỗi không được làm treo thiệp: hiện ảnh gốc và tính là đã xong.
         console.error(err);
         el.src = el.getAttribute('data-src') ?? el.src;
         el.classList.remove('opacity-0');
-        progress.complete('image', true);
+        done(el, true);
     });
 
     /**
@@ -60,7 +78,7 @@ export const image = (() => {
             res: (url) => appendImage(el, url),
             rej: (err) => {
                 console.error(err);
-                progress.invalid('image');
+                done(el, true);
             },
         });
     };
@@ -70,17 +88,17 @@ export const image = (() => {
      * @returns {void}
      */
     const getByDefault = (el) => {
-        el.onerror = () => progress.invalid('image');
+        el.onerror = () => done(el, true);
         el.onload = () => {
             el.width = el.naturalWidth;
             el.height = el.naturalHeight;
-            progress.complete('image');
+            done(el);
         };
 
         if (el.complete && el.naturalWidth !== 0 && el.naturalHeight !== 0) {
-            progress.complete('image');
+            done(el);
         } else if (el.complete) {
-            progress.invalid('image');
+            done(el, true);
         }
     };
 
@@ -105,8 +123,8 @@ export const image = (() => {
             await c.run(urlCache, progress.getAbort());
         };
 
-        await runGroup((el) => el.hasAttribute('fetchpriority'));
-        await runGroup((el) => !el.hasAttribute('fetchpriority'));
+        await runGroup(isCritical);
+        await runGroup((el) => !isCritical(el));
     };
 
     /**
@@ -123,7 +141,7 @@ export const image = (() => {
     const init = () => {
         c = cache('image').withForceCache();
         images = document.querySelectorAll('img');
-        images.forEach(progress.add);
+        Array.from(images).filter(isCritical).forEach(progress.add);
 
         return {
             load,
