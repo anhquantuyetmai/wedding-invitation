@@ -404,33 +404,17 @@ export const guest = (() => {
         }
 
         if (useCommentApi) {
-            // add 2 progress for config and comment.
-            // before img.load();
-            progress.add();
-            progress.add();
+            // Không chờ backend: backend miễn phí (Render) có thể "ngủ" tới ~60 giây,
+            // nên ảnh/video/nhạc tải ngay để thiệp mở được; lời chúc tải sau ở nền.
+            img.load();
+            vid.load();
+            aud.load();
+            lib.load({ confetti: document.body.getAttribute('data-confetti') === 'true' });
 
-            // if don't have data-src.
-            if (!img.hasDataSrc()) {
-                img.load();
-            }
-
-            session.guest(params.get('k') ?? token).then(({ data }) => {
+            session.guest(params.get('k') ?? token).then(() => {
                 document.dispatchEvent(new Event('undangan.session'));
-                progress.complete('config');
-
-                if (img.hasDataSrc()) {
-                    img.load();
-                }
-
-                vid.load();
-                aud.load();
-                lib.load({ confetti: data.is_confetti_animation });
-
-                comment.show()
-                    .then(() => progress.complete('comment'))
-                    .catch(() => progress.invalid('comment'));
-
-            }).catch(() => progress.invalid('config'));
+                return comment.show();
+            }).catch((err) => console.warn('Chưa tải được lời chúc:', err));
         }
     };
 

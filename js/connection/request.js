@@ -218,7 +218,8 @@ export const request = (method, path) => {
                     chunks.push(value);
                     receivedLength += value.length;
 
-                    await callbackFunc(receivedLength, contentLength, window.structuredClone ? window.structuredClone(chunks) : chunks);
+                    // Không sao chép mảng chunks mỗi lần (O(n²)) — với video lớn làm treo trình duyệt.
+                    await callbackFunc(receivedLength, contentLength);
                 }
 
                 const contentType = res.headers.get('Content-Type') ?? 'application/octet-stream';
