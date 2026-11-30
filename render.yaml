@@ -27,7 +27,7 @@ services:
         value: 936c78d2cb0e4fa9f60e9b43e870b4fe0fbeb2d283fc0d03
       # Các trang được phép gửi lời chúc tới backend.
       - key: CORS_ORIGIN
-        value: https://anhquantuyetmai.vn,http://anhquantuyetmai.vn,https://www.anhquantuyetmai.vn,https://vuminhieu3004.github.io,http://127.0.0.1:5500
+        value: https://anhquantuyetmai.github.io,https://anhquantuyetmai.vn,http://anhquantuyetmai.vn,https://www.anhquantuyetmai.vn,https://vuminhieu3004.github.io,http://127.0.0.1:5500
       # Giờ Việt Nam cho thời gian ghi trên lời chúc.
       - key: TZ
         value: Asia/Ho_Chi_Minh
