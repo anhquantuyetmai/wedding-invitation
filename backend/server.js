@@ -12,11 +12,20 @@ const DATA_DIR = path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'store.json');
 
 const PORT = Number(process.env.PORT) || 9000;
+// Có MONGODB_URI → lưu lời chúc vào MongoDB (dùng khi deploy). Không có → lưu file data/store.json (chạy trên máy).
+const MONGODB_URI = process.env.MONGODB_URI || '';
+const ACCESS_KEY = process.env.ACCESS_KEY || '';
+
+if (MONGODB_URI && (!process.env.JWT_SECRET || !process.env.ADMIN_PASSWORD || !process.env.ADMIN_EMAIL)) {
+    console.error('Thiếu biến môi trường JWT_SECRET, ADMIN_EMAIL hoặc ADMIN_PASSWORD. Dừng để tránh dùng mật khẩu mặc định.');
+    process.exit(1);
+}
+
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-doi-ngay-trong-production';
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'admin@localhost.local';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin123456';
 
-if (!fs.existsSync(DATA_DIR)) {
+if (!MONGODB_URI && !fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
 }
 
@@ -38,30 +47,75 @@ const defaultStore = () => ({
     likes: [],
 });
 
-const loadStore = () => {
-    if (!fs.existsSync(DB_FILE)) {
-        const created = defaultStore();
-        fs.writeFileSync(DB_FILE, JSON.stringify(created, null, 2), 'utf8');
-        console.log('\n=== UNDANGAN API — khởi tạo lần đầu ===');
-        console.log('Email:', created.admin.email);
+const logCreated = (created) => {
+    console.log('\n=== UNDANGAN API — khởi tạo lần đầu ===');
+    console.log('Email:', created.admin.email);
+    if (!MONGODB_URI) {
         console.log('Mật khẩu:', ADMIN_PASSWORD);
-        console.log('Access key (dán vào data-key):', created.admin.access_key);
-        console.log('=======================================\n');
+    }
+    console.log('Access key (dán vào data-key):', created.admin.access_key);
+    console.log('=======================================\n');
+};
+
+const normalize = (s) => {
+    s.comments = s.comments || [];
+    s.likes = s.likes || [];
+    if (ACCESS_KEY) {
+        s.admin.access_key = ACCESS_KEY;
+    }
+    return s;
+};
+
+// Toàn bộ dữ liệu (admin, lời chúc, lượt thích) được giữ trong 1 document duy nhất.
+let mongoCollection = null;
+const STORE_ID = 'main';
+
+const loadStore = async () => {
+    if (MONGODB_URI) {
+        const { MongoClient } = await import('mongodb');
+        const client = new MongoClient(MONGODB_URI);
+        await client.connect();
+        mongoCollection = client.db(process.env.MONGODB_DB || 'thiep_cuoi').collection('store');
+
+        const doc = await mongoCollection.findOne({ _id: STORE_ID });
+        if (!doc) {
+            const created = normalize(defaultStore());
+            await mongoCollection.insertOne({ _id: STORE_ID, ...created });
+            logCreated(created);
+            return created;
+        }
+
+        delete doc._id;
+        return normalize(doc);
+    }
+
+    if (!fs.existsSync(DB_FILE)) {
+        const created = normalize(defaultStore());
+        fs.writeFileSync(DB_FILE, JSON.stringify(created, null, 2), 'utf8');
+        logCreated(created);
         return created;
     }
 
-    const raw = fs.readFileSync(DB_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    parsed.comments = parsed.comments || [];
-    parsed.likes = parsed.likes || [];
-    return parsed;
+    return normalize(JSON.parse(fs.readFileSync(DB_FILE, 'utf8')));
 };
 
-let store = loadStore();
+let store = await loadStore();
 
+// Ghi lần lượt từng lần một để các lần ghi không chen nhau.
+let writeQueue = Promise.resolve();
 const saveStore = () => {
-    fs.writeFileSync(DB_FILE, JSON.stringify(store, null, 2), 'utf8');
+    if (!mongoCollection) {
+        fs.writeFileSync(DB_FILE, JSON.stringify(store, null, 2), 'utf8');
+        return Promise.resolve();
+    }
+
+    const job = writeQueue.then(() => mongoCollection.replaceOne({ _id: STORE_ID }, { _id: STORE_ID, ...store }, { upsert: true }));
+    writeQueue = job.catch(() => {});
+    return job;
 };
+
+// Express 4 không tự bắt lỗi của hàm async → chuyển lỗi sang error handler.
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 const formatDate = (d = new Date()) => {
     const pad = (n) => String(n).padStart(2, '0');
@@ -157,7 +211,16 @@ const buildTree = (parentUuid) => {
 };
 
 const app = express();
-app.use(cors({ origin: process.env.CORS_ORIGIN || true, credentials: true }));
+
+// Tự bọc mọi route bằng wrap() để lỗi (vd. MongoDB mất kết nối) trả về 500 thay vì làm sập server.
+for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
+    const original = app[method].bind(app);
+    app[method] = (route, ...handlers) => original(route, ...handlers.map((h) => (typeof h === 'function' && h.length < 4 ? wrap(h) : h)));
+}
+
+// CORS_ORIGIN: danh sách domain được gọi API, cách nhau bởi dấu phẩy. Bỏ trống = cho phép tất cả.
+const corsOrigins = (process.env.CORS_ORIGIN || '').split(',').map((o) => o.trim().replace(/\/$/, '')).filter(Boolean);
+app.use(cors({ origin: corsOrigins.length ? corsOrigins : true, credentials: true }));
 app.use(express.json({ limit: '1mb' }));
 
 app.get('/health', (_req, res) => res.json({ ok: true }));
@@ -222,7 +285,7 @@ app.post('/api/comment', authMiddleware, async (req, res) => {
     };
 
     store.comments.push(row);
-    saveStore();
+    await saveStore();
     return ok(res, toApiComment(row, []), 201);
 });
 
@@ -254,11 +317,11 @@ app.put('/api/comment/:own', authMiddleware, async (req, res) => {
         return fail(res, 'Nội dung không được để trống.');
     }
 
-    saveStore();
+    await saveStore();
     return ok(res, { status: true });
 });
 
-app.delete('/api/comment/:own', authMiddleware, (req, res) => {
+app.delete('/api/comment/:own', authMiddleware, async (req, res) => {
     const target = store.comments.find((c) => c.own_secret === req.params.own);
     if (!target) {
         return fail(res, 'Không tìm thấy bình luận.', 404);
@@ -273,11 +336,11 @@ app.delete('/api/comment/:own', authMiddleware, (req, res) => {
 
     store.comments = store.comments.filter((c) => !removeIds.has(c.uuid));
     store.likes = store.likes.filter((l) => !removeIds.has(l.comment_uuid));
-    saveStore();
+    await saveStore();
     return ok(res, { status: true });
 });
 
-app.post('/api/comment/:commentUuid', authMiddleware, (req, res) => {
+app.post('/api/comment/:commentUuid', authMiddleware, async (req, res) => {
     const c = store.comments.find((i) => i.uuid === req.params.commentUuid);
     if (!c) {
         return fail(res, 'Bình luận không tồn tại.', 404);
@@ -285,21 +348,21 @@ app.post('/api/comment/:commentUuid', authMiddleware, (req, res) => {
 
     const row = { uuid: randomUUID(), comment_uuid: c.uuid, created_at: formatDate() };
     store.likes.push(row);
-    saveStore();
+    await saveStore();
     return ok(res, { uuid: row.uuid }, 201);
 });
 
-app.patch('/api/comment/:likeUuid', authMiddleware, (req, res) => {
+app.patch('/api/comment/:likeUuid', authMiddleware, async (req, res) => {
     const before = store.likes.length;
     store.likes = store.likes.filter((l) => l.uuid !== req.params.likeUuid);
     if (store.likes.length === before) {
         return fail(res, 'Không tìm thấy lượt thích.', 404);
     }
-    saveStore();
+    await saveStore();
     return ok(res, { status: true });
 });
 
-app.post('/api/session', (req, res) => {
+app.post('/api/session', async (req, res) => {
     const { email, password } = req.body || {};
     if (!email || !password) {
         return fail(res, 'Email hoặc mật khẩu trống.');
@@ -329,7 +392,7 @@ app.get('/api/user', authMiddleware, requireJwt, (_req, res) => {
     });
 });
 
-app.patch('/api/user', authMiddleware, requireJwt, (req, res) => {
+app.patch('/api/user', authMiddleware, requireJwt, async (req, res) => {
     const b = req.body || {};
 
     if (b.old_password !== undefined && b.new_password !== undefined) {
@@ -340,7 +403,7 @@ app.patch('/api/user', authMiddleware, requireJwt, (req, res) => {
             return fail(res, 'Mật khẩu mới phải từ 8 ký tự.');
         }
         store.admin.password_hash = bcrypt.hashSync(String(b.new_password), 10);
-        saveStore();
+        await saveStore();
         return ok(res, { status: true });
     }
 
@@ -364,13 +427,13 @@ app.patch('/api/user', authMiddleware, requireJwt, (req, res) => {
         return fail(res, 'Không có trường cập nhật hợp lệ.');
     }
 
-    saveStore();
+    await saveStore();
     return ok(res, { status: true });
 });
 
-app.put('/api/key', authMiddleware, requireJwt, (_req, res) => {
+app.put('/api/key', authMiddleware, requireJwt, async (_req, res) => {
     store.admin.access_key = randomBytes(24).toString('hex');
-    saveStore();
+    await saveStore();
     return ok(res, { status: true });
 });
 
